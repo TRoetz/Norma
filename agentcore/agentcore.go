@@ -511,6 +511,12 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 			input = input + "\n\n" + extra
 		}
 	}
+	return s.PromptMsg(ctx, llm.UserText(input))
+}
+
+// PromptMsg streams the agent loop for a pre-built user message; multimodal
+// callers (image blocks) use this. Prompt is this with a single text block.
+func (s *Session) PromptMsg(ctx context.Context, userMsg llm.Message) iter.Seq2[harness.Event, error] {
 	// Surface any background-task completions that landed since the previous turn
 	// returned, before the new user message.
 	if s.tasks != nil {
@@ -529,7 +535,6 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 			}
 		}
 	}
-	userMsg := llm.UserText(input)
 	s.messages = append(s.messages, userMsg)
 	if s.writer != nil {
 		s.writer.RecordMessage(userMsg, llm.Usage{})

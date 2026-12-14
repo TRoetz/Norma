@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -61,6 +62,9 @@ func (p *anthropicProvider) buildBody(req CompletionRequest, stream bool) ([]byt
 	if req.Thinking != "" {
 		thinkingType = req.Thinking
 		thinkingEnabled = req.Thinking == "enabled"
+	}
+	if hasImageBlocks(req.Messages) {
+		return nil, errors.New("llm: image content blocks are not supported by the Anthropic provider; use an OpenAI-compatible endpoint (AIRtex attachments rely on this)")
 	}
 	body := anthropicReq{
 		Model:         p.cfg.Model,
@@ -454,4 +458,16 @@ func mergeAdjacentSameRole(msgs []Message) []Message {
 		out = append(out, m)
 	}
 	return out
+}
+
+// hasImageBlocks reports whether any message carries an image block.
+func hasImageBlocks(msgs []Message) bool {
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.Type == BlockImage {
+				return true
+			}
+		}
+	}
+	return false
 }

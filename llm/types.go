@@ -28,6 +28,11 @@ const (
 	// BlockRedactedThinking is Anthropic's encrypted thinking block. Its opaque
 	// Data must be replayed verbatim, like a thinking block's signature.
 	BlockRedactedThinking BlockType = "redacted_thinking"
+	// BlockImage carries an image (base64 data URI or http(s) URL) for
+	// multimodal requests. It marshals as the OpenAI image_url part shape;
+	// only OpenAI-compatible providers serialize it (the Anthropic provider
+	// rejects image blocks loudly rather than dropping them).
+	BlockImage BlockType = "image"
 )
 
 // ContentBlock is one piece of message content. Which fields are populated
@@ -47,6 +52,11 @@ type ContentBlock struct {
 
 	// RedactedThinking block: the encrypted payload, replayed unchanged.
 	Data string `json:"data,omitempty"`
+
+	// Image block (see BlockImage): a data: URI or http(s) URL. Kept out of
+	// the default marshal (json:"-") because the wire shape is nested
+	// ("image_url":{"url":...}); MarshalJSON/UnmarshalJSON handle it.
+	ImageURL string `json:"-"`
 
 	// ToolUse: a model request to invoke a tool.
 	ID    string          `json:"id,omitempty"`
@@ -100,8 +110,49 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 			Signature string    `json:"signature,omitempty"`
 		}{b.Type, b.Thinking, b.Signature})
 	}
+	if b.Type == BlockImage {
+		// OpenAI-compatible endpoints expect the part type literal
+		// "image_url" (the canonical BlockType is "image"); the nested
+		// url payload is what the proxy actually decodes.
+		return json.Marshal(struct {
+			Type     string    `json:"type"`
+			ImageURL wireImage `json:"image_url"`
+		}{"image_url", wireImage{URL: b.ImageURL}})
+	}
 	type plain ContentBlock
 	return json.Marshal(plain(b))
+}
+
+// wireImage is the OpenAI image_url payload: {"url": "..."}.
+type wireImage struct {
+	URL string `json:"url"`
+}
+
+// UnmarshalJSON mirrors MarshalJSON: the wire type for image blocks is
+// "image_url" (not the canonical "image"), with a nested url.
+func (b *ContentBlock) UnmarshalJSON(data []byte) error {
+	type plain ContentBlock
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	if p.Type == "image_url" {
+		var w struct {
+			ImageURL wireImage `json:"image_url"`
+		}
+		if err := json.Unmarshal(data, &w); err != nil {
+			return err
+		}
+		p.Type = BlockImage
+		p.ImageURL = w.ImageURL.URL
+	}
+	*b = ContentBlock(p)
+	return nil
+}
+
+// ImageBlock builds an image content block from a data URI or URL.
+func ImageBlock(url string) ContentBlock {
+	return ContentBlock{Type: BlockImage, ImageURL: url}
 }
 
 // TextBlock builds a text content block.
@@ -126,6 +177,11 @@ type Message struct {
 // UserText builds a user message with one text block.
 func UserText(s string) Message {
 	return Message{Role: RoleUser, Content: []ContentBlock{TextBlock(s)}}
+}
+
+// UserImage builds a user message carrying one image block only.
+func UserImage(url string) Message {
+	return Message{Role: RoleUser, Content: []ContentBlock{ImageBlock(url)}}
 }
 
 // ToolUses returns the tool_use blocks of a message.

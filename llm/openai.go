@@ -13,11 +13,20 @@ import (
 type openaiProvider struct{ cfg Config }
 
 type oaMessage struct {
-	Role             string       `json:"role"`
-	Content          string       `json:"content,omitempty"`
+	Role string `json:"role"`
+	// Content is a plain string for text-only turns and a []oaContentPart
+	// array for multimodal turns (image blocks); omitempty covers both.
+	Content          any          `json:"content,omitempty"`
 	ReasoningContent string       `json:"reasoning_content,omitempty"`
 	ToolCalls        []oaToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string       `json:"tool_call_id,omitempty"`
+}
+
+// oaContentPart is one entry of a multimodal user content array.
+type oaContentPart struct {
+	Type     string     `json:"type"`
+	Text     string     `json:"text,omitempty"`
+	ImageURL *wireImage `json:"image_url,omitempty"`
 }
 
 type oaToolCall struct {
@@ -145,17 +154,26 @@ func toOpenAIMessages(system string, msgs []Message) []oaMessage {
 			out = append(out, om)
 		case RoleUser:
 			var text strings.Builder
+			var parts []oaContentPart
 			var toolMsgs []oaMessage
 			for _, b := range m.Content {
 				switch b.Type {
 				case BlockText:
 					text.WriteString(b.Text)
+				case BlockImage:
+					parts = append(parts, oaContentPart{Type: "image_url", ImageURL: &wireImage{URL: b.ImageURL}})
 				case BlockToolResult:
 					toolMsgs = append(toolMsgs, oaMessage{Role: "tool", ToolCallID: b.ToolUseID, Content: flattenText(b.Content)})
 				}
 			}
 			out = append(out, toolMsgs...)
-			if s := text.String(); s != "" {
+			s := text.String()
+			if len(parts) > 0 {
+				if s != "" {
+					parts = append([]oaContentPart{{Type: "text", Text: s}}, parts...)
+				}
+				out = append(out, oaMessage{Role: "user", Content: parts})
+			} else if s != "" {
 				out = append(out, oaMessage{Role: "user", Content: s})
 			}
 		}
