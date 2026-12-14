@@ -1,0 +1,4 @@
+# Canonical line endings: blobs store LF and checkouts get LF on every
+# platform, regardless of each contributor's core.autocrlf, so tool-written
+# LF files never show up as phantom modifications.
+* text=auto eol=lf
